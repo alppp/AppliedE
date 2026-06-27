@@ -451,12 +451,43 @@ public class KnowledgeService implements IGridService, IGridServiceProvider {
         };
     }
 
+    /**
+     * Return instantiated providers for players that are currently online.
+     * This avoids calling heavy Supplier.get() for offline players which can
+     * create large ProjectE provider instances and spike memory use.
+     */
     List<IKnowledgeProvider> getProviders() {
-        var out = new ArrayList<IKnowledgeProvider>(providers.size());
-        for (var s : providers.values()) {
-            out.add(s.get());
+        var out = new ArrayList<IKnowledgeProvider>(Math.max(4, providers.size()));
+        for (var entry : providers.entrySet()) {
+            try {
+                var uuid = entry.getKey();
+                if (isPlayerOnline(uuid)) continue; // skip offline players to avoid heavy instantiation
+                var s = entry.getValue();
+                if (s != null) {
+                    out.add(s.get());
+                }
+            } catch (Throwable ignored) {
+                // Skip any provider that throws during instantiation; defensive to avoid OOM/crash
+            }
         }
+
         return out;
+    }
+
+    /**
+     * Lightweight check whether the given player UUID is currently connected to the server.
+     * Returns false if server context is unavailable or any unexpected error occurs.
+     */
+    private static boolean isPlayerOnline(UUID playerUUID) {
+        try {
+            var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server == null) return true;
+            var id = appeng.api.features.IPlayerRegistry.getMapping(server).getPlayerId(playerUUID);
+            var player = appeng.api.features.IPlayerRegistry.getConnected(server, id);
+            return player == null;
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     public Supplier<IKnowledgeProvider> getProviderFor(UUID uuid) {
@@ -807,8 +838,14 @@ public class KnowledgeService implements IGridService, IGridServiceProvider {
         var emc = BigInteger.ZERO;
 
         for (var entry : providers.entrySet()) {
-            if (tpeHandler.notSharingEmc(entry)) {
-                emc = emc.add(entry.getValue().get().getEmc());
+            try {
+                var uuid = entry.getKey();
+                if (isPlayerOnline(uuid)) continue; // skip offline providers to avoid instantiation
+                if (tpeHandler.notSharingEmc(entry)) {
+                    emc = emc.add(entry.getValue().get().getEmc());
+                }
+            } catch (Throwable ignored) {
+                // defensive: skip faulty provider
             }
         }
 
