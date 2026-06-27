@@ -407,8 +407,28 @@ public class KnowledgeService implements IGridService, IGridServiceProvider {
     }
 
     private void addProvider(UUID playerUUID) {
-        if (!providers.containsKey(playerUUID)) {
-            providers.put(playerUUID, retrieveProvider(playerUUID));
+        // Only track providers for players who are currently connected to the server.
+        // This avoids creating/storing providers for offline players (safer, reduces memory/overhead).
+        if (providers.containsKey(playerUUID)) return;
+
+        try {
+            var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+
+            if (server == null) {
+                // No server context available (client or early startup) - skip registering
+                return;
+            }
+
+            // Use AE player registry to map UUID -> connected player instance
+            var id = appeng.api.features.IPlayerRegistry.getMapping(server).getPlayerId(playerUUID);
+            var player = appeng.api.features.IPlayerRegistry.getConnected(server, id);
+
+            if (player != null) {
+                providers.put(playerUUID, retrieveProvider(playerUUID));
+            }
+        } catch (Throwable t) {
+            // On any unexpected error, fall back to not registering the provider to avoid
+            // tracking offline players or causing crashes.
         }
     }
 
